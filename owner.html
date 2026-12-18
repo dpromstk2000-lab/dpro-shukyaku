@@ -410,7 +410,7 @@
       .company-form-grid, .feature-switch-grid, .onboarding-steps { grid-template-columns:1fr; }
       .company-form-grid .wide { grid-column:auto; }
     }
-  #focusBox{overflow-wrap:anywhere;line-height:1.6}
+  .seoWatch{margin-top:18px;padding-top:14px;border-top:1px solid #cde6da}.seoWatch select{max-width:100%}.seoWatch h3{font-size:1.02rem;margin:0 0 10px}.seoWatch .trendItem{background:#f3faf6;border:1px solid #cde6da;border-radius:14px;padding:16px;min-width:0;font-size:.91rem}.seoWatch .trendItem div{margin-top:6px}.seoWatch .trendItem a{font-weight:800} #focusBox{overflow-wrap:anywhere;line-height:1.6}
 .focusGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr));gap:12px}
 .focusItem{background:#f3faf6;border:1px solid #cde6da;border-radius:14px;padding:16px;min-width:0}
 .focusNote{font-size:.87rem;color:#405f56;margin:6px 0 10px}
@@ -1586,21 +1586,128 @@
         link.download='DPRO-SEO-'+g.dateTo+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),2000);
       };
       compare.onclick=()=>input.click();
+      const day=86400000;
+      function validDate(t){
+        return typeof t==='string'&&/^\d{4}-\d\d-\d\d$/.test(t)&&Number.isFinite(Date.parse(t))&&new Date(t).toISOString().slice(0,10)===t;
+      }
+      function clean(v){
+        if(v?.type!==snap.type||!validDate(v.from)||!validDate(v.to)||Date.parse(v.to)-Date.parse(v.from)!==27*day||v.to>snap.to||!Array.isArray(v.rows)||!v.rows.length||v.rows.length>100)throw Error();
+        const paths=new Set();
+        const rows=v.rows.map(({path,im,cl,pos})=>{
+          if(typeof path!=='string'||!path||path.length>180||focusPath('https://dpro-shop.com'+path)!==path||paths.has(path)||!Number.isSafeInteger(im)||im<=0||!Number.isSafeInteger(cl)||cl<0||cl>im||!(pos===null||Number.isFinite(pos)&&pos>0))throw Error();
+          paths.add(path);return {path,im,cl,pos};
+        });
+        return {type:v.type,from:v.from,to:v.to,rows};
+      }
+      let current;
+      try{current=clean(snap)}catch{diff.textContent='有効な28日分のページ集計を取得できません。履歴の保存を見送りました。';return}
+      const names=p=>hints[p]?.[0]||titles[p]||p;
+      const watch=['/website','/line-operation','/line-build'];
+      const focus=document.createElement('section');focus.className='seoWatch';box.insertBefore(focus,ctrl);
+      const add=(parent,tag,str,cls='')=>{const el=document.createElement(tag);el.textContent=str;el.className=cls;parent.append(el);return el};
+      add(focus,'h3','重点サービスの検索状況');
+      const cg=add(focus,'div','','focusGrid');
+      for(const path of watch){
+        const c=add(cg,'div','','trendItem'),r=list.find(x=>x.path===path);
+        const a=add(c,'a',names(path)+' ↗');a.href='https://dpro-shop.com'+path;a.target='_blank';a.rel='noopener';
+        add(c,'div',r?'表示 '+r.im+'回 ・ '+r.cl+'クリック ・ '+(r.pos?r.pos.toFixed(1)+'位':'順位不明'):'上位一覧に掲載なし','focusNote');
+      }
+      const queries=Array.isArray(g.topQueries)?g.topQueries:[];
+      for(const [label,rx] of [['ホームページ制作',/(ホームページ|hp|webサイト).*(制作|作成)/i],['LINE公式運用',/line.*運用/i]]){
+        const hits=queries.filter(q=>rx.test(String(q.query).normalize('NFKC').replace(/\s/g,'')));
+        add(focus,'div',label+'関連の検索語　'+(hits.length?hits.slice(0,3).map(q=>q.query+'（表示 '+q.impressions+'回）').join('、'):'上位一覧に掲載なし'),'focusNote');
+      }
+      add(focus,'p','上位一覧にない項目の実績は不明です。表示0回とは限りません。検索語はサイト全体の集計です。','focusNote');
+      const panel=add(box,'section','','seoWatch');add(panel,'h3','検索実績の推移');
+      const status=add(panel,'p','','focusNote');
+      const buttons=add(panel,'div','','focusCtl');
+      const button=(txt)=>{const b=add(buttons,'button',txt,'secondary');b.type='button';return b};
+      const enable=button('このブラウザで自動記録を開始'),stop=button('記録を停止して履歴を消去');
+      const help=add(panel,'p','開始すると、画面を開くかデータを更新するたび、ページ別の28日集計だけをこのブラウザに最大90回分保存します。共有端末では手動比較をご利用ください。','focusNote');
+      const select=add(panel,'select','','input');select.setAttribute('aria-label','比較する期間');
+      const summary=add(panel,'p','','focusNote');
+      const detail=add(panel,'div','','focusGrid');
+      const key='shukyaku.dpro-shop.com.seo5.'+JSON.stringify([d.company.id??d.company.company_id??'',d.user?.id??d.user?.user_id??'',d.sites[0].id??'']);
+      let active=false,history=[],blocked=false;
+      const live=()=>epoch===focusEpoch&&token===state.token&&state.bootstrap===d;
+      function persist(rows){
+        const dates=new Map(rows.map(v=>[v.to,clean(v)]));
+        const sorted=[...dates.values()].sort((x,y)=>x.to.localeCompare(y.to));
+        const next=sorted.length>90?[sorted[0],...sorted.slice(-89)]:sorted;
+        localStorage.setItem(key,JSON.stringify(next));history=next;active=true;
+      }
+      function compareWith(old,records){
+        detail.replaceChildren();
+        if(!old){summary.textContent='次回以降、別の日付のデータがそろうと比較できます。';return}
+        const gap=(Date.parse(current.to)-Date.parse(old.to))/day;
+        summary.textContent=old.from+' 〜 '+old.to+' と今回を比較。'+(gap<28?'集計期間が'+(28-gap)+'日重なるため参考値です。':'期間の重複はありません。')+' 上位一覧の共通ページのみ数値を比較します。平均順位は小さいほど上位です。';
+        const signed=n=>(n>0?'+':'')+n;
+        const all=[...new Set([...current.rows,...old.rows].map(x=>x.path))];
+        for(const path of all){
+          const cur=current.rows.find(x=>x.path===path),b=old.rows.find(x=>x.path===path);
+          const card=add(detail,'div','','trendItem');add(card,'strong',names(path));
+          if(!b||!cur){add(card,'p',(b?'今回':'比較元')+'の一覧にないため比較不可');continue}
+          add(card,'div','表示 '+signed(cur.im-b.im)+'回　クリック '+signed(cur.cl-b.cl)+'件');
+          add(card,'div','平均順位 '+(b.pos&&cur.pos?b.pos.toFixed(1)+'位 → '+cur.pos.toFixed(1)+'位':'比較不可'));
+          const series=records.map(v=>({t:v.to,y:v.rows.find(x=>x.path===path)?.pos}));
+          const valid=series.map(v=>v.y).filter(Boolean);
+          if(valid.length<2)continue;
+          const lo=Math.min(...valid),range=Math.max(...valid)-lo||1;
+          const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 240 42');svg.style.cssText='width:100%;height:48px';svg.setAttribute('aria-hidden','true');
+          let prev=null;
+          for(const v of series){
+            if(!v.y){prev=null;continue}
+            const x=5+230*(Date.parse(v.t)-Date.parse(old.to))/(gap*day),y=range===1&&Math.max(...valid)===lo?21:5+32*(v.y-lo)/range;
+            const mark=(type,attrs)=>{const el=document.createElementNS(svg.namespaceURI,type);for(const [k,value] of Object.entries(attrs))el.setAttribute(k,value);svg.append(el)};
+            if(prev)mark('line',{x1:prev.x,x2:x,y1:prev.y,y2:y,stroke:'#117961','stroke-width':2});
+            mark('circle',{cx:x,cy:y,r:3,fill:'#117961'});prev={x,y};
+          }
+          card.append(svg);add(card,'small',old.to+' → '+current.to+'　上ほど高順位');
+        }
+      }
+      function draw(){
+        enable.hidden=active||blocked;stop.hidden=!active;help.hidden=blocked;
+        status.textContent=blocked?'ブラウザの履歴を利用できません。手動で比較してください。':active?'自動記録中 ・ '+history.length+'日分の記録　同じ終了日の再取得は更新します。':'自動記録はオフです。保存済みJSONも「以前のデータと比較」から読み込めます。';
+        select.replaceChildren();const prior=history.filter(x=>x.to<current.to);
+        const exact=n=>prior.find(x=>Date.parse(current.to)-Date.parse(x.to)===day*n);
+        const pref=exact(28)||exact(7)||prior[0];
+        for(const r of prior.slice().reverse()){
+          const diffDays=(Date.parse(current.to)-Date.parse(r.to))/day;
+          add(select,'option',r.to+' 終了分（'+diffDays+'日前）').value=r.to;
+        }
+        select.hidden=!prior.length;
+        select.onchange=()=>compareWith(prior.find(x=>x.to===select.value),history.filter(x=>x.to>=select.value));
+        if(pref)select.value=pref.to;
+        select.onchange();
+      }
+      const fail=()=>{blocked=true;draw()};
+      try{
+        const cached=localStorage.getItem(key);
+        if(cached!==null){
+          const rows=JSON.parse(cached);
+          if(!Array.isArray(rows)||rows.length>90)throw Error();
+          persist([...rows,current]);
+        }
+      }catch{blocked=true}
+      draw();
+      enable.onclick=()=>{if(!live())return;try{persist([current]);draw()}catch{fail()}};
+      stop.onclick=()=>{
+        if(!live()||!confirm('このブラウザでの自動記録を停止し、保存した比較履歴を消去しますか？ ダウンロードしたファイルは残ります。'))return;
+        try{localStorage.removeItem(key);history=[];active=false;blocked=false;diff.textContent='';draw()}catch{fail()}
+      };
       input.onchange=async()=>{
         const file=input.files[0];if(!file)return;input.value='';
         try{
           if(file.size>100000)throw Error();
-          const old=JSON.parse(await file.text());
-          if(old.type!==snap.type||!Array.isArray(old.rows)||!Number.isFinite(Date.parse(old.to))||!Number.isFinite(Date.parse(old.from))||old.to>=snap.to)throw Error();
-          const changes=[];
-          for(const r of list){
-            const b=old.rows.find(x=>x.path===r.path);
-            if(!b||!Number.isSafeInteger(b.im)||!Number.isSafeInteger(b.cl))continue;
-            const delta=x=>x>0?'+'+x:String(x);
-            changes.push((titles[r.path]||r.path)+'　表示 '+delta(r.im-b.im)+' ・ クリック '+delta(r.cl-b.cl)+' ・ 平均順位 '+(b.pos>0&&r.pos?Number(b.pos).toFixed(1)+'位 → '+r.pos.toFixed(1)+'位':'比較不可'));
+          const old=clean(JSON.parse(await file.text()));if(!live())return;
+          if(old.to===current.to){diff.textContent='現在と同じ集計終了日です。異なる日付で比較してください。';return}
+          compareWith(old,[old,current]);select.value='';
+          diff.textContent=old.to+' のファイルを読み込みました。比較結果は下に表示されます。';
+          if(active){
+            const keep=add(diff,'button','この比較元を履歴に追加','secondary');keep.type='button';
+            keep.onclick=()=>{if(!live()||!active)return;try{persist([old,...history]);draw();select.value=old.to;select.onchange();diff.textContent='履歴を確認しました。'}catch{fail()}};
           }
-          diff.textContent=old.from+' 〜 '+old.to+' との比較。両期間の上位一覧に共通するページのみ。'+(old.to>=snap.from?'集計期間に重複があります。':'')+'\n'+(changes.join('\n')||'比較できるページがありません。');
-        }catch{diff.textContent='以前の日付に保存したDPROの比較用JSONを選んでください。'}
+        }catch{diff.textContent='有効なDPROの比較用JSONを選んでください。'}
       };
     }
 
