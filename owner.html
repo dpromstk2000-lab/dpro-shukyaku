@@ -410,7 +410,17 @@
       .company-form-grid, .feature-switch-grid, .onboarding-steps { grid-template-columns:1fr; }
       .company-form-grid .wide { grid-column:auto; }
     }
-  </style>
+  #focusBox{overflow-wrap:anywhere;line-height:1.6}
+.focusGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr));gap:12px}
+.focusItem{background:#f3faf6;border:1px solid #cde6da;border-radius:14px;padding:16px;min-width:0}
+.focusNote{font-size:.87rem;color:#405f56;margin:6px 0 10px}
+.focusItem a,.focusItem summary{color:#08634c;cursor:pointer}
+.focusItem button{margin-top:12px}
+.focusCtl{display:flex;flex-wrap:wrap;gap:10px;margin:15px 0 6px}
+.focusCtl+div{white-space:pre-line;font-size:.88rem}
+
+#view-dashboard .grid-2:has(#standardSteps[hidden]){grid-template-columns:1fr}
+</style>
 </head>
 <body>
   <div class="app-shell">
@@ -575,6 +585,7 @@
             <article class="card"><div class="metric-label">システム状態</div><div id="metricSystem" class="metric-value" style="font-size:1.55rem">確認中</div><div id="metricSystemNote" class="metric-note">WorkerとDBを確認しています</div></article>
           </div>
 
+          <article class="card section-space" aria-live="polite" id="focusBox" hidden></article>
           <article id="onboardingPanel" class="card section-space" hidden>
             <div class="card-title-row"><h2 class="card-title">初期設定の進み具合</h2><span id="onboardingBadge" class="badge wait">準備中</span></div>
             <div id="onboardingSteps" class="onboarding-steps"></div>
@@ -585,7 +596,7 @@
               <div class="card-title-row"><h2 class="card-title">外部連携</h2><span id="integrationSummaryBadge" class="badge wait">未接続</span></div>
               <div id="dashboardIntegrations" class="list"></div>
             </article>
-            <article class="card">
+            <article class="card" id="standardSteps">
               <div class="card-title-row"><h2 class="card-title">次に行う作業</h2><span class="badge wait">準備段階</span></div>
               <div class="steps">
                 <div class="step"><div class="step-title">検索とアクセスの数値を確認</div><div class="step-sub">Search ConsoleとGA4から、優先して直すページを決めます。</div></div>
@@ -1485,6 +1496,114 @@
       return data;
     }
 
+    let focusEpoch=0;
+    function ownShop(d){
+      return (d?.company?.company_name||d?.company?.companyName)==='DPRO SHOP' &&
+        d.sites?.length===1 && /^https:\/\/dpro-shop\.com\/?$/.test(d.sites[0].base_url);
+    }
+    function focusPath(url){
+      try{
+        const u=new URL(url);
+        if(u.origin!=='https://dpro-shop.com'||u.searchParams.has('demo')||u.username||u.password)return '';
+        const p=u.pathname.replace(/\.html$/,'').replace(/\/$/,'')||'/';
+        return /^\/(?:[a-z0-9-]+(?:\/[a-z0-9-]+)?)?$/.test(p)&&!/(demo|login|owner|admin|staff|system-check)/.test(p)?p:'';
+      }catch{return ''}
+    }
+    async function refreshFocus(d){
+      const epoch=++focusEpoch, box=$('focusBox'),token=state.token;
+      box.replaceChildren();
+      box.hidden=!(ownShop(d)&&state.featureMap.search_console&&token);
+      $('standardSteps').hidden=!box.hidden;
+      if(box.hidden)return;
+      box.textContent='検索と相談の保存データを確認しています…';
+      const [search,actions]=await Promise.allSettled([api('/api/search-console/summary?days=28'),
+        state.featureMap.conversion_tracking?api('/api/conversions/summary?days=28'):null]);
+      if(epoch!==focusEpoch||token!==state.token||d!==state.bootstrap)return;
+      const g=search.value,a=actions.value;
+      const e=escapeHtml;
+      const note=(s)=>'<p class="focusNote">'+e(s)+'</p>';
+      box.innerHTML='<div class="card-title-row"><h2 class="card-title">今週の検索改善</h2><span class="badge ok">全国オンライン対応</span></div>';
+      if(a?.totals){
+        const n=x=>Number.isFinite(x)?formatNumber(x):'―';
+        box.innerHTML+=note('全流入・直近28日　LINE相談クリック '+n(a.totals.lineConsultClicks)+' 件　／　問い合わせ送信 '+n(a.totals.inquirySubmissions)+' 件　／　デモ閲覧 '+n(a.totals.demoViews)+' 件');
+      }else box.innerHTML+=note('相談・問い合わせの集計は未取得です。');
+      if(!g||g.connectionStatus!=='connected'||!g.selectedProperty||!g.rowCount){
+        box.innerHTML+=note(!g?'検索データを取得できません。データを更新してください。':'検索データがありません。連携設定で接続先と同期状況をご確認ください。');return;
+      }
+      const hints={
+        '/seo/dayservice-transport-contact':['デイサービスの送迎連絡','送迎の変更を家族に伝える例と、職員が対応を確認する手順を見比べられるようにする。','デイサービスの送迎連絡｜家族への変更案内と職員の確認','送迎時刻が変わったときに、家族への連絡と職員間の引き継ぎをどう進めるか紹介します。'],
+        '/line-reservation':['LINE予約システム','LINEとWEBの予約を一つの画面で確認する例を冒頭で案内する。','LINE予約システム｜WEB予約もまとめて管理','美容室の予約から来店履歴の確認までを画面例で紹介します。'],
+        '/waiting-system':['順番待ちシステム','来店前受付と店頭受付の違いを最初に示し、業種例に案内する。','順番待ちシステム｜店頭・LINE受付と呼び出し','飲食店や医療機関の受付から呼び出しまでを業種別に比較できます。'],
+        '/website':['ホームページ制作','料金例の近くで制作範囲と保守料を比較できるようにする。','店舗のホームページ制作｜制作例と4つの料金プラン','簡易サイトから予約管理連携まで、初期費用と月額保守料を比較できます。'],
+        '/line-operation':['LINE公式運用','月額内の配信文作成と対象外の作業を並べて説明する。','LINE公式運用｜月額3,300円で頼めること','配信文作成やクーポンの相談など、契約前に確認する項目を紹介します。'],
+        '/line-build':['LINE公式構築','既存アカウントで依頼できる設定と初期費用を明記する。','LINE公式構築｜初期設定とリッチメニューの費用','基本構築77,000円（税込）に含まれる設定を確認できます。']
+      };
+      const titles={"/systems/yakiniku": "焼肉店", "/systems/bakery": "パン屋・ベーカリー", "/systems/cake": "ケーキ・洋菓子店", "/systems/takeout": "テイクアウト・モバイルオーダー", "/systems/izakaya": "居酒屋", "/systems/car-service": "車検・自動車整備工場", "/systems/used-car": "中古車買取・販売店", "/systems/eye-salon": "アイサロン（まつげ・眉）", "/systems/cosmetics": "化粧品販売店", "/systems/esthe": "エステ・リラクゼーション専用 導入ご提案書", "/systems/yoga": "ヨガ・ピラティス教室", "/systems/gym": "パーソナルジム", "/systems/nail": "ネイルサロン", "/systems/hair": "美容室・理容室（多機能版）", "/systems/salon": "美容サロン（予約簡易版）", "/systems/flower-shop": "花屋・フラワーショップ", "/systems/repair": "修理受付・リペアショップ", "/systems/green-rental": "観葉植物レンタル・グリーンレンタル", "/systems/photo-studio": "写真館・フォトスタジオ", "/systems/pet-salon": "ペットサロン", "/systems/estate": "不動産・賃貸内見", "/systems/reform": "リフォーム・工務店", "/systems/construction": "専門工事・現場管理", "/systems/landscape-exterior": "造園・外構", "/systems/disposal": "不用品回収・遺品整理", "/systems/cleaning": "クリーニング店専用 導入ご提案書", "/systems/housekeep": "ハウスクリーニング・家事代行", "/systems/pest-env": "ペストコントロール・環境衛生", "/systems/school": "学習塾・習い事教室 専用導入ご提案書", "/systems/gakudo": "学童保育・放課後児童クラブ", "/systems/stay": "宿泊・民泊", "/systems/shiho": "司法書士・相続登記", "/systems/gyosei": "行政書士・許認可申請", "/systems/sharoushi": "社労士・顧問先対応", "/systems/chosashi": "土地家屋調査士", "/systems/tax-accounting": "税理士・会計事務所", "/systems/funeral": "葬儀・法要サポート", "/systems/buyback": "買取・査定", "/systems/clinic-shuttle": "診療所送迎予約", "/systems/medical": "診療所・クリニック（DPRO MEDICAL）", "/systems/visit-ahaki": "訪問鍼灸・訪問マッサージ", "/systems/osteopathic": "整体・整骨院", "/systems/vet": "動物病院", "/systems/dental": "歯科医院", "/systems/dayservice": "デイサービス（DAYCARE）", "/systems/home-nursing": "訪問看護ステーション", "/systems/homecare": "訪問介護・家族連絡 LINE", "/systems/btype": "就労継続支援B型", "/systems/houkago-dayservice": "放課後等デイサービス", "/systems/careplan": "居宅介護支援・ケアマネ", "/systems/welfare-equipment": "福祉用具レンタル・販売", "/systems/sodan": "相談支援事業所", "/systems/caretaxi": "介護タクシー", "/systems/senior-meal-delivery": "高齢者配食サービス", "/systems/shuttle": "福祉施設送迎", "/systems/salesnavi": "営業支援・営業ナビ", "/systems/maintenance": "設備点検・保守管理", "/systems/order": "卸売・受発注管理", "/": "DPRO SHOP", "/about": "DPRO SHOPについて", "/industry-proposals": "業種別導入提案書", "/seo/dayservice-transport-contact": "デイサービスの送迎連絡", "/customer-management": "顧客管理"};
+      const rows=(g.topPages||[]).map(r=>({path:focusPath(r.pageUrl),im:r.impressions,cl:r.clicks,pos:r.averagePosition>0?Number(r.averagePosition):null}))
+        .filter(r=>r.path&&Number.isSafeInteger(r.im)&&r.im>0&&Number.isSafeInteger(r.cl)&&r.cl>=0&&r.cl<=r.im);
+      const seen=new Set(),list=rows.sort((x,y)=>(x.cl===0?0:1)-(y.cl===0?0:1)||y.im-x.im).filter(r=>!seen.has(r.path)&&seen.add(r.path));
+      const opts=list.filter(r=>r.im>=10).slice(0,3);
+      box.innerHTML+=note(g.dateFrom+' 〜 '+g.dateTo+' の保存分　／　最終同期 '+(g.lastSyncAt?formatJapanDate(g.lastSyncAt):'不明'))+
+        note('検索上位ページのうち表示10回以上が対象。デモを除き、クリック0件を優先して表示回数順に最大3件。変更直後は再修正を急がず、比較してください。');
+      const zero=(g.topQueries||[]).filter(q=>q.clicks===0&&q.impressions>=10).sort((x,y)=>y.impressions-x.im).slice(0,3);
+      if(zero.length)box.innerHTML+=note('サイト全体でクリックのない検索語　'+zero.map(q=>q.query+'（'+q.impressions+'回）').join('、'));
+      const grid=document.createElement('div');grid.className='focusGrid';box.append(grid);
+      if(!opts.length)box.insertAdjacentHTML('beforeend',note('表示回数が十分なページはまだありません。次回の集計を待ちましょう。'));
+      for(const [i,r] of opts.entries()){
+        const name=titles[r.path]||r.path;
+        const [label,advice,title,desc]=hints[r.path]||[name,'検索意図に合う具体例を冒頭に置き、相談先を確認する。',name+'｜サービス内容と相談方法',name+'について、利用場面や手順、相談方法を紹介します。'];
+        const stat='表示 '+r.im+'回 ・ '+r.cl+'クリック ・ CTR '+(100*r.cl/r.im).toFixed(1)+'% ・ '+(r.pos?r.pos.toFixed(1)+'位':'順位不明');
+        const events=a?.topPages?.filter(x=>focusPath(x.pageUrl)===r.path);
+        const event=events?.length===1?events[0]:null;
+        const card=document.createElement('div');card.className='focusItem';
+        card.innerHTML='<strong>'+(i+1)+'　<a target="_blank" rel="noopener" href="https://dpro-shop.com'+e(r.path)+'">'+e(label)+' ↗</a></strong>'+note(stat)+
+          (event?note('全流入のLINE相談クリック '+(event.lineClicks??'―')+' 件'):'')+
+          '<p>'+e(advice)+'</p><details><summary>タイトル・説明文の案</summary>'+note(title)+note(desc)+'</details>';
+        grid.append(card);
+        if(state.featureMap.improvement_tasks){
+          const btn=document.createElement('button');btn.type='button';btn.className='secondary';btn.textContent='改善タスクの下書き';
+          btn.onclick=async()=>{
+            btn.disabled=true;
+            try{
+              const pg=state.featureMap.page_management?await api('/api/pages'):{items:[]};
+              if(epoch!==focusEpoch||token!==state.token)return;
+              const match=pg.items?.find(x=>focusPath(x.page_url)===r.path);
+              if(state.featureMap.page_management)state.pages=pg.items||[];
+              openEditor('task',{title:'検索改善｜'+label,reason:g.dateFrom+'〜'+g.dateTo+' '+stat,priority:i+1,landing_page_id:match?.id,
+               recommended_action:'https://dpro-shop.com'+r.path+'\n'+advice+'\nタイトル案：'+title+'\n説明文案：'+desc+'\n変更日を記録し、28日分のデータがそろってから比較。'});
+            }catch{toast('ページを取得できません。再度お試しください。','error')}finally{btn.disabled=false}
+          };card.append(btn);
+        }
+      }
+      const snap={type:'dpro-shop.com-28-v1',from:g.dateFrom,to:g.dateTo,rows:list};
+      const ctrl=document.createElement('div');ctrl.className='focusCtl';
+      ctrl.innerHTML='<button type="button" class="secondary">比較用データを保存</button><button type="button" class="secondary">以前のデータと比較</button><input hidden type="file" accept=".json">';
+      box.append(ctrl);
+      const [save,compare,input]=ctrl.children;
+      const diff=document.createElement('div');diff.setAttribute('aria-live','polite');box.append(diff);
+      save.onclick=()=>{
+        const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([JSON.stringify(snap)],{type:'application/json'}));
+        link.download='DPRO-SEO-'+g.dateTo+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),2000);
+      };
+      compare.onclick=()=>input.click();
+      input.onchange=async()=>{
+        const file=input.files[0];if(!file)return;input.value='';
+        try{
+          if(file.size>100000)throw Error();
+          const old=JSON.parse(await file.text());
+          if(old.type!==snap.type||!Array.isArray(old.rows)||!Number.isFinite(Date.parse(old.to))||!Number.isFinite(Date.parse(old.from))||old.to>=snap.to)throw Error();
+          const changes=[];
+          for(const r of list){
+            const b=old.rows.find(x=>x.path===r.path);
+            if(!b||!Number.isSafeInteger(b.im)||!Number.isSafeInteger(b.cl))continue;
+            const delta=x=>x>0?'+'+x:String(x);
+            changes.push((titles[r.path]||r.path)+'　表示 '+delta(r.im-b.im)+' ・ クリック '+delta(r.cl-b.cl)+' ・ 平均順位 '+(b.pos>0&&r.pos?Number(b.pos).toFixed(1)+'位 → '+r.pos.toFixed(1)+'位':'比較不可'));
+          }
+          diff.textContent=old.from+' 〜 '+old.to+' との比較。両期間の上位一覧に共通するページのみ。'+(old.to>=snap.from?'集計期間に重複があります。':'')+'\n'+(changes.join('\n')||'比較できるページがありません。');
+        }catch{diff.textContent='以前の日付に保存したDPROの比較用JSONを選んでください。'}
+      };
+    }
+
     function renderBootstrap(data) {
       const companyName = data.company?.company_name || data.company?.companyName || '契約会社';
       const userName = data.user?.displayName || data.user?.display_name || '管理者';
@@ -1495,13 +1614,16 @@
       $('dashboardGreeting').textContent = `${companyName}の現在の準備状況を確認できます。`;
       $('metricKeywords').textContent = String(data.summary?.targetKeywordCount ?? 0);
       $('metricSites').textContent = String(data.summary?.activeSiteCount ?? 0);
-      const connected = (data.integrations || []).filter((item) => item.connection_status === 'connected').length;
-      $('metricIntegrations').textContent = `${connected}/${(data.integrations || []).length}`;
+      const available=(data.integrations||[]).filter(i=>!ownShop(data)||i.provider!=='business_profile');
+      const connected = available.filter((item) => item.connection_status === 'connected').length;
+      $('metricIntegrations').textContent = `${connected}/${available.length}`;
       $('metricSystem').textContent = state.health?.ok ? '正常稼働' : '要確認';
       $('metricSystemNote').textContent = state.health?.ok ? 'Worker・DB接続済み' : 'システム状態を確認してください';
-      renderIntegrations(data.integrations || []);
+      renderIntegrations(available);
+      if(ownShop(data)) $('dashboardGreeting').textContent='全国オンライン対応のためGoogleマップは対象外です。';
+      refreshFocus(data).catch(()=>{if(state.bootstrap===data&&state.token)$('focusBox').textContent='集計を表示できません。データを更新してください。'});
       renderSites(data.sites || []);
-      renderFeatureFlags(data.featureFlags || []);
+      renderFeatureFlags((data.featureFlags || []).filter(f=>!ownShop(data)||!f.feature_key.startsWith('business_profile')));
       applyFeatureVisibility(data);
       renderOnboarding(data);
       renderSystemTable();
@@ -1560,7 +1682,7 @@
         const view=button.dataset.view;
         if (view==='companies') return;
         const keys=VIEW_FEATURES[view];
-        button.hidden=Boolean(keys && !keys.some((key)=>state.featureMap[key]));
+        button.hidden=(view==='maps'&&ownShop(data))||Boolean(keys && !keys.some((key)=>state.featureMap[key]));
       });
       const internal=Boolean(data.permissions?.internalAdmin);
       $('companyAdminSection').hidden=!internal;
@@ -1754,7 +1876,7 @@
           api('/api/oauth/google/readiness'),
           api('/api/search-console/status'),
           api('/api/ga4/status'),
-          api('/api/business-profile/status'),
+          ownShop(state.bootstrap)?null:api('/api/business-profile/status'),
           api('/api/google-ads/status'),
         ]);
         state.searchConsole.status = status;
@@ -1770,12 +1892,12 @@
           : `未登録：${missing.join('、') || 'Google OAuth設定'}`;
         renderSearchConsoleConnection(status, readiness.configured);
         renderGa4Connection(ga4Status, readiness.configured);
-        renderBusinessProfileConnection(gbpStatus);
+        if(gbpStatus) renderBusinessProfileConnection(gbpStatus);
         renderGoogleAdsStatus(adsStatus);
         const jobs = [];
         if (status.integration?.connectionStatus === 'connected' || status.integration?.connectionStatus === 'error') jobs.push(loadSearchConsoleProperties());
         if (ga4Status.analyticsScopeGranted) jobs.push(loadGa4Properties());
-        if (gbpStatus.scopeGranted && gbpStatus.apiAccess === 'approved') jobs.push(loadBusinessProfileAccounts(true));
+        if (gbpStatus?.scopeGranted && gbpStatus.apiAccess === 'approved') jobs.push(loadBusinessProfileAccounts(true));
         if (adsStatus.apiReady) jobs.push(loadGoogleAdsCustomers(true));
         await Promise.allSettled(jobs);
       } catch (error) {
@@ -3539,6 +3661,9 @@
     }
 
     function clearSession() {
+      ++focusEpoch;
+      $('focusBox').replaceChildren();
+      $('focusBox').hidden=true;
       state.token = '';
       state.expiresAt = '';
       state.exportTasks = [];
